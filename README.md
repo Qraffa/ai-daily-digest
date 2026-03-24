@@ -2,7 +2,7 @@
 
 skill 制作详情可查看 ➡️ https://mp.weixin.qq.com/s/rkQ28KTZs5QeZqjwSCvR4Q
 
-从 [Andrej Karpathy](https://x.com/karpathy) 推荐的 90 个 Hacker News 顶级技术博客中抓取最新文章，通过 AI 多维评分筛选，生成一份结构化的每日精选日报。默认使用 Gemini，并支持自动降级到 OpenAI 兼容 API。
+从 [Andrej Karpathy](https://x.com/karpathy) 推荐的 90 个 Hacker News 顶级技术博客中抓取最新文章，通过 AI 多维评分筛选，生成一份结构化的每日精选日报。Skill 模式默认使用当前 agent session 分析，CLI 模式默认使用 Gemini，并支持自动降级到 OpenAI 兼容 API。
 
 ![AI Daily Digest 概览](assets/overview.png)
 
@@ -23,11 +23,20 @@ Agent 会依次询问：
 | 时间范围 | 24h / 48h / 72h / 7天 | 48h |
 | 精选数量 | 10 / 15 / 20 篇 | 15 篇 |
 | 输出语言 | 中文 / English | 中文 |
-| Gemini API Key | 手动输入（首次需要，之后自动记忆） | — |
+| Session 分析 | 默认开启 | 当前 agent |
 
 配置会自动保存到 `~/.hn-daily-digest/config.json`，下次运行可一键复用。
 
+### 两种运行模式
+
+| 模式 | AI 执行方式 | 是否默认需要 API Key |
+|------|-------------|-----------------------|
+| `/digest` Skill | 当前 agent session | 否 |
+| CLI (`scripts/digest.ts`) | Gemini → OpenAI-compatible fallback | 是 |
+
 ### 直接命令行运行
+
+直接执行 CLI 时，仍然走 API 模式：
 
 ```bash
 export GEMINI_API_KEY="your-key"
@@ -47,7 +56,7 @@ RSS 抓取 → 时间过滤 → AI 评分+分类 → AI 摘要+翻译 → 趋势
 
 1. **RSS 抓取** — 并发抓取 90 个源（10 路并发，15s 超时），兼容 RSS 2.0 和 Atom 格式
 2. **时间过滤** — 按指定时间窗口筛选近期文章
-3. **AI 评分** — AI 从相关性、质量、时效性三个维度打分（1-10），同时完成分类和关键词提取（Gemini 优先，失败自动降级到 OpenAI 兼容接口）
+3. **AI 评分** — AI 从相关性、质量、时效性三个维度打分（1-10），同时完成分类和关键词提取；Skill 模式走当前 session，CLI 模式走 Gemini/OpenAI-compatible
 4. **AI 摘要** — 为 Top N 文章生成结构化摘要（4-6 句）、中文标题翻译、推荐理由
 5. **趋势总结** — AI 归纳当日技术圈 2-3 个宏观趋势
 
@@ -75,18 +84,20 @@ RSS 抓取 → 时间过滤 → AI 评分+分类 → AI 摘要+翻译 → 趋势
 
 ## 亮点
 
-- **零依赖** — 纯 TypeScript 单文件，无第三方库，基于 Bun 运行时的原生 `fetch` 和内置 XML 解析
+- **双执行模式** — `/digest` 直接复用当前 agent session，CLI 保持 API 调用链，适合交互式使用和自动化两种场景
+- **零依赖** — 纯 TypeScript 脚本，无第三方库，基于 Bun 运行时的原生 `fetch` 和内置 XML 解析
 - **中英双语** — 所有标题自动翻译为中文，原文标题保留为链接文字，不错过任何语境
 - **结构化摘要** — 不是一句话敷衍了事，而是 4-6 句覆盖核心问题→关键论点→结论的完整概述，30 秒判断一篇文章是否值得读
 - **可视化统计** — Mermaid 图表（GitHub/Obsidian 原生渲染）+ ASCII 柱状图（终端友好）+ 标签云，三种方式覆盖所有阅读场景
 - **智能分类** — AI 自动将文章归入 6 大类别，按类浏览比平铺列表高效得多
 - **趋势洞察** — 不只是文章列表，还会归纳当天技术圈的宏观趋势，帮你把握大方向
-- **配置记忆** — API Key 和偏好参数自动持久化，日常使用一键运行
+- **配置记忆** — Skill 模式自动记忆偏好参数，CLI 可继续使用环境变量或自定义 API 配置
 
 ## 环境要求
 
 - [Bun](https://bun.sh) 运行时（通过 `npx -y bun` 自动安装）
-- 至少一个可用的 AI API Key：
+- Skill 模式：当前 agent 具备会话分析能力
+- CLI 模式至少一个可用的 AI API Key：
   - `GEMINI_API_KEY`（[免费获取](https://aistudio.google.com/apikey)）
   - 或 `OPENAI_API_KEY`（可配合 `OPENAI_API_BASE` 使用 DeepSeek / OpenAI 等 OpenAI 兼容服务）
 - 网络连接
@@ -100,11 +111,11 @@ RSS 抓取 → 时间过滤 → AI 评分+分类 → AI 摘要+翻译 → 趋势
 在你使用的 AI 编码工具（如 Claude Code、Cursor、GitHub Copilot 等）中，直接发送以下 prompt：
 
 ```
-请修改 scripts/digest.ts，将 AI 提供商从 Gemini 替换为 [你想用的提供商]。
+请修改 scripts/digest-executors.ts，将 CLI 模式的 AI 提供商从 Gemini 替换为 [你想用的提供商]。
 
 需要修改的部分：
-1. 常量 GEMINI_API_URL（第 9 行）— 替换为目标 API 的 endpoint
-2. 函数 callGemini（约第 363 行）— 修改 request body 格式和 response 解析逻辑以适配目标 API
+1. 常量 GEMINI_API_URL — 替换为目标 API 的 endpoint
+2. 函数 callGemini — 修改 request body 格式和 response 解析逻辑以适配目标 API
 3. 环境变量名 GEMINI_API_KEY — 改为对应的 key 名称（如 OPENAI_API_KEY）
 4. SKILL.md 和 README.md 中的相关说明文字
 
@@ -116,14 +127,15 @@ RSS 抓取 → 时间过滤 → AI 评分+分类 → AI 摘要+翻译 → 趋势
 
 ### 改动范围说明
 
-整个项目只有一个脚本文件 `scripts/digest.ts`，AI 调用逻辑集中在两处：
+当前仓库的 AI 调用逻辑已经拆成共享核心和执行器：
 
 | 位置 | 说明 |
 |------|------|
-| `GEMINI_API_URL` 常量 | API endpoint 地址 |
-| `callGemini()` 函数 | 请求构造 + 响应解析，约 25 行代码 |
+| `scripts/digest-core.ts` | 共享 prompt、批处理、评分/摘要/看点流水线 |
+| `scripts/digest-executors.ts` | CLI 模式的 Gemini/OpenAI-compatible executor |
+| `scripts/digest-session.ts` | Skill 模式的 session executor 适配层 |
 
-其余所有代码（RSS 抓取、评分 prompt、摘要 prompt、报告生成）均与 AI 提供商无关，无需修改。Prompt 内容本身是通用的，切换模型后可以直接复用。
+其余所有代码（RSS 抓取、评分 prompt、摘要 prompt、报告生成）均与 AI 提供商无关。Prompt 内容在共享核心中维护，切换执行器后可以直接复用。
 
 ### 常见替换示例
 
@@ -143,4 +155,4 @@ RSS 抓取 → 时间过滤 → AI 评分+分类 → AI 摘要+翻译 → 趋势
 
 > Simon Willison · Paul Graham · Dan Abramov · Gwern · Krebs on Security · Antirez · John Gruber · Troy Hunt · Mitchell Hashimoto · Steve Blank · Eli Bendersky · Fabien Sanglard ...
 
-完整列表内嵌于 `scripts/digest.ts`。
+完整列表内嵌于 `scripts/digest-core.ts`。

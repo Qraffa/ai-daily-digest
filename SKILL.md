@@ -5,7 +5,7 @@ description: "Fetches RSS feeds from 90 top Hacker News blogs (curated by Karpat
 
 # AI Daily Digest
 
-从 Karpathy 推荐的 90 个热门技术博客中抓取最新文章，通过 AI 评分筛选，生成每日精选摘要。
+从 Karpathy 推荐的 90 个热门技术博客中抓取最新文章，通过 AI 评分筛选，生成每日精选摘要。`/digest` 默认使用当前 agent session 做评分、摘要和看点总结；CLI 仍保留 API 模式。
 
 ## 命令
 
@@ -27,7 +27,9 @@ description: "Fetches RSS feeds from 90 top Hacker News blogs (curated by Karpat
 
 | 脚本 | 用途 |
 |------|------|
-| `scripts/digest.ts` | 主脚本 - RSS 抓取、AI 评分、生成摘要 |
+| `scripts/digest.ts` | CLI 入口 - API 模式 |
+| `scripts/digest-core.ts` | 共享流水线 - prompt、批处理、报告生成 |
+| `scripts/digest-session.ts` | Skill 适配层 - 使用当前 session 执行 AI 阶段 |
 
 ---
 
@@ -43,7 +45,6 @@ Agent 在执行前**必须检查**此文件是否存在：
 **配置文件结构**:
 ```json
 {
-  "geminiApiKey": "",
   "timeRange": 48,
   "topN": 15,
   "language": "zh",
@@ -69,7 +70,7 @@ Agent 在**每次**运行 `/digest` 时，在回复开头向用户输出以下�
 cat ~/.hn-daily-digest/config.json 2>/dev/null || echo "NO_CONFIG"
 ```
 
-如果配置存在且有 `geminiApiKey`，询问是否复用：
+如果配置存在，询问是否复用时间范围、精选数量、输出语言：
 
 ```
 question({
@@ -122,39 +123,25 @@ question({
 })
 ```
 
-### Step 1b: AI API Key（Gemini 优先，支持兜底）
+### Step 1b: Session 模式说明
 
-如果配置中没有已保存的 API Key，询问：
+`/digest` 默认不再调用外部 Gemini/OpenAI API，而是使用当前 agent session 执行以下 3 个阶段：
 
-```
-question({
-  questions: [{
-    header: "Gemini API Key",
-    question: "推荐提供 Gemini API Key 作为主模型（可选再配置 OPENAI_API_KEY 兜底）\n\n获取方式：访问 https://aistudio.google.com/apikey 创建免费 API Key",
-    options: []
-  }]
-})
-```
+1. 文章评分、分类、关键词提取
+2. Top N 文章摘要与标题翻译
+3. 今日看点总结
 
-如果 `config.geminiApiKey` 已存在，跳过此步。
+只有用户明确要求走 CLI/API 模式时，才回退到 `scripts/digest.ts` + API key 方案。
 
-### Step 2: 执行脚本
+### Step 2: 执行 Session 流程
 
-```bash
-mkdir -p ./output
+Agent 应复用共享流水线和当前 session：
 
-export GEMINI_API_KEY="<key>"
-# 可选：OpenAI 兼容兜底（DeepSeek/OpenAI 等）
-export OPENAI_API_KEY="<fallback-key>"
-export OPENAI_API_BASE="https://api.deepseek.com/v1"
-export OPENAI_MODEL="deepseek-chat"
+1. 使用 `${SKILL_DIR}/scripts/digest-session.ts` 中的 session 适配层作为默认入口
+2. 抓取 RSS 后，按现有 prompt 和批处理规则，在当前 agent session 中逐批完成评分、摘要和看点总结
+3. 生成 Markdown 报告并写入 `./output/digest-$(date +%Y%m%d).md`
 
-npx -y bun ${SKILL_DIR}/scripts/digest.ts \
-  --hours <timeRange> \
-  --top-n <topN> \
-  --lang <zh|en> \
-  --output ./output/digest-$(date +%Y%m%d).md
-```
+如果宿主环境无法直接把当前 session 注入 `digest-session.ts`，则仍需遵守同一套共享 prompt 和批处理逻辑，不要回退到旧的“Skill 内直接调用外部 API”模式。
 
 ### Step 2b: 保存配置
 
@@ -162,7 +149,6 @@ npx -y bun ${SKILL_DIR}/scripts/digest.ts \
 mkdir -p ~/.hn-daily-digest
 cat > ~/.hn-daily-digest/config.json << 'EOF'
 {
-  "geminiApiKey": "<key>",
   "timeRange": <hours>,
   "topN": <topN>,
   "language": "<zh|en>",
@@ -186,7 +172,7 @@ EOF
 
 **失败时**：
 - 显示错误信息
-- 常见问题：API Key 无效、网络问题、RSS 源不可用
+- 常见问题：session 执行失败、网络问题、RSS 源不可用
 
 ---
 
@@ -209,9 +195,9 @@ EOF
 ## 环境要求
 
 - `bun` 运行时（通过 `npx -y bun` 自动安装）
-- 至少一个 AI API Key（`GEMINI_API_KEY` 或 `OPENAI_API_KEY`）
-- 可选：`OPENAI_API_BASE`、`OPENAI_MODEL`（用于 OpenAI 兼容接口）
-- 网络访问（需要能访问 RSS 源和 AI API）
+- Skill 模式下可用的当前 agent session
+- 网络访问（需要能访问 RSS 源）
+- 如果用户明确要求 CLI/API 模式，再需要 `GEMINI_API_KEY` 或 `OPENAI_API_KEY`
 
 ---
 
@@ -227,11 +213,11 @@ EOF
 
 ## 故障排除
 
-### "GEMINI_API_KEY not set"
-需要提供 Gemini API Key，可在 https://aistudio.google.com/apikey 免费获取。
+### "session scoring failed" / "session summaries failed" / "session highlights failed"
+当前 session 在对应阶段执行失败，可重试或切换到 CLI/API 模式。
 
 ### "Gemini 配额超限或请求失败"
-脚本会自动降级到 OpenAI 兼容接口（需提供 `OPENAI_API_KEY`，可选 `OPENAI_API_BASE`）。
+仅 CLI/API 模式下会自动降级到 OpenAI 兼容接口（需提供 `OPENAI_API_KEY`，可选 `OPENAI_API_BASE`）。
 
 ### "Failed to fetch N feeds"
 部分 RSS 源可能暂时不可用，脚本会跳过失败的源并继续处理。
